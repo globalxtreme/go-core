@@ -1,10 +1,12 @@
 package xtremerabbitmq
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	xtrememodel "github.com/globalxtreme/go-core/v2/model"
 	xtremepkg "github.com/globalxtreme/go-core/v2/pkg"
+	xtremetrace "github.com/globalxtreme/go-core/v2/trace"
 	"github.com/rabbitmq/amqp091-go"
 	"log"
 	"strings"
@@ -13,6 +15,14 @@ import (
 
 type RabbitMQConsumerInterface interface {
 	Consume(message xtrememodel.RabbitMQMessage) (interface{}, error, []byte)
+}
+
+// RabbitMQConsumerContextInterface adalah bentuk opsional dari consumer: bila sebuah
+// consumer juga punya ConsumeContext, yang dipanggil ConsumeContext dengan context yang
+// sudah menyambung ke trace pengirim pesan (header traceparent). Consumer lama yang
+// hanya punya Consume tetap dipanggil persis seperti sebelumnya.
+type RabbitMQConsumerContextInterface interface {
+	ConsumeContext(ctx context.Context, message xtrememodel.RabbitMQMessage) (interface{}, error, []byte)
 }
 
 type RabbitMQConsumeOpt struct {
@@ -135,7 +145,7 @@ func fanoutConsumer(ch *amqp091.Channel, connection xtrememodel.RabbitMQConnecti
 
 	go func() {
 		for d := range msgs {
-			process(connection, opt, d.Body)
+			process(connection, opt, d.Body, d.Headers)
 		}
 	}()
 }
@@ -177,12 +187,12 @@ func directConsumer(ch *amqp091.Channel, connection xtrememodel.RabbitMQConnecti
 
 	go func() {
 		for d := range msgs {
-			process(connection, opt, d.Body)
+			process(connection, opt, d.Body, d.Headers)
 		}
 	}()
 }
 
-func process(connection xtrememodel.RabbitMQConnection, opt RabbitMQConsumeOpt, body []byte) {
+func process(connection xtrememodel.RabbitMQConnection, opt RabbitMQConsumeOpt, body []byte, headers amqp091.Table) {
 	var consumerKey string
 	if opt.Queue != "" {
 		consumerKey = opt.Queue
@@ -208,7 +218,16 @@ func process(connection xtrememodel.RabbitMQConnection, opt RabbitMQConsumeOpt, 
 		return
 	}
 
-	result, err, trace := opt.Consumer.Consume(message)
+	ctx := xtremetrace.WithTraceparent(context.Background(), headerTraceparent(headers))
+
+	var result interface{}
+	var trace []byte
+	if consumer, ok := opt.Consumer.(RabbitMQConsumerContextInterface); ok {
+		result, err, trace = consumer.ConsumeContext(ctx, message)
+	} else {
+		result, err, trace = opt.Consumer.Consume(message)
+	}
+
 	if err != nil {
 		failed(connection, opt, mqBody, fmt.Sprintf("Consume message is failed: %s", err.Error()), trace, &message)
 		return
@@ -342,4 +361,18 @@ func setQueueKey(key string) string {
 func printMessage(message string) string {
 	paddedStr := fmt.Sprintf("%-60s", message)
 	return strings.ReplaceAll(paddedStr, " ", ".")
+}
+
+// headerTraceparent membaca header traceparent dari pesan. Kosong bila pengirimnya
+// belum memakai trace ID.
+func headerTraceparent(headers amqp091.Table) string {
+	if len(headers) == 0 {
+		return ""
+	}
+
+	if tp, ok := headers[xtremetrace.Header].(string); ok {
+		return tp
+	}
+
+	return ""
 }

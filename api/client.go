@@ -2,9 +2,11 @@ package xtremeapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	xtremeres "github.com/globalxtreme/go-core/v2/response"
+	xtremetrace "github.com/globalxtreme/go-core/v2/trace"
 	"io"
 	"log"
 	"mime/multipart"
@@ -23,6 +25,11 @@ type UploadFile struct {
 
 type XtremeAPIOption struct {
 	Headers map[string]string
+
+	// Context opsional: isi dengan context request (r.Context()) supaya panggilan ke
+	// service lain membawa trace ID yang sama lewat header traceparent. Dibiarkan nil
+	// berarti perilaku lama — tidak ada header tambahan sama sekali.
+	Context context.Context
 }
 
 type XtremeAPI interface {
@@ -99,11 +106,22 @@ func (xa *xtremeAPI) callAPI(method string, url string) xtremeres.ResponseSucces
 		payload = bytes.NewBuffer(nil)
 	}
 
-	req, err := http.NewRequest(method, url, payload)
+	ctx := xa.option.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, url, payload)
 	if err != nil {
 		xtremeres.ErrXtremeAPI(fmt.Sprintf("Set new request external api: %v", err.Error()))
 	}
 	req.Header.Set("Content-Type", xa.contentType)
+
+	// Trace ID diteruskan ke service tujuan supaya satu laporan pengguna tetap satu
+	// trace walau melewati beberapa service. Tidak dipasang bila tidak ada trace.
+	if tp := xtremetrace.Traceparent(ctx); tp != "" {
+		req.Header.Set(xtremetrace.Header, tp)
+	}
 
 	if len(xa.option.Headers) > 0 {
 		for key, value := range xa.option.Headers {

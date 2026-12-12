@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	xtrememodel "github.com/globalxtreme/go-core/v2/model"
+	xtremetrace "github.com/globalxtreme/go-core/v2/trace"
 	"github.com/rabbitmq/amqp091-go"
 	"log"
 	"os"
@@ -27,6 +28,7 @@ type RabbitMQ struct {
 	service    string
 	body       interface{}
 	properties publishingProperties
+	ctx        context.Context
 }
 
 type rabbitMQDelivery struct {
@@ -79,6 +81,15 @@ func (mq *RabbitMQ) OnSender(senderId any, senderType string) *RabbitMQ {
 
 	mq.SenderId = &strSenderId
 	mq.SenderType = &senderType
+
+	return mq
+}
+
+// WithContext menitipkan context request supaya trace ID ikut sebagai header pesan
+// (traceparent). Tanpa ini, atau di service yang belum memakai trace ID, pesan dikirim
+// persis seperti sebelumnya — tanpa header tambahan.
+func (mq *RabbitMQ) WithContext(ctx context.Context) *RabbitMQ {
+	mq.ctx = ctx
 
 	return mq
 }
@@ -190,7 +201,18 @@ func (mq *RabbitMQ) publishMessage() {
 		timeout = *mq.Timeout
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	parent := mq.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+
+	// Header traceparent hanya dipasang bila memang ada trace yang berjalan.
+	var headers amqp091.Table
+	if tp := xtremetrace.Traceparent(parent); tp != "" {
+		headers = amqp091.Table{xtremetrace.Header: tp}
+	}
+
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	body, _ := json.Marshal(mq.body)
@@ -218,6 +240,7 @@ func (mq *RabbitMQ) publishMessage() {
 				CorrelationId: mq.properties.CorrelationId,
 				DeliveryMode:  mq.properties.DeliveryMode,
 				ContentType:   mq.properties.ContentType,
+				Headers:       headers,
 				Body:          body,
 			})
 		if err != nil {
@@ -245,6 +268,7 @@ func (mq *RabbitMQ) publishMessage() {
 				CorrelationId: mq.properties.CorrelationId,
 				DeliveryMode:  mq.properties.DeliveryMode,
 				ContentType:   mq.properties.ContentType,
+				Headers:       headers,
 				Body:          body,
 			})
 		if err != nil {

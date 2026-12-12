@@ -2,10 +2,13 @@ package xtremegrpc
 
 import (
 	"context"
-	"github.com/globalxtreme/go-core/v2/pkg"
-	"google.golang.org/grpc"
 	"log"
 	"time"
+
+	xtremepkg "github.com/globalxtreme/go-core/v2/pkg"
+	xtremetrace "github.com/globalxtreme/go-core/v2/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 type GRPCClient struct {
@@ -37,4 +40,24 @@ func (client *GRPCClient) RPCDialClient(host string, timeout ...time.Duration) c
 	}
 
 	return cleanup
+}
+
+// OutgoingContext menyalin trace ID dari context request ke metadata gRPC, supaya
+// service tujuan melanjutkan trace yang sama. Pakai hasilnya sebagai context pemanggilan
+// RPC:
+//
+//	res, err := client.SomeRPC(xtremegrpc.OutgoingContext(r.Context()), req)
+//
+// Tanpa trace yang berjalan, context dikembalikan apa adanya.
+func OutgoingContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	tp := xtremetrace.Traceparent(ctx)
+	if tp == "" {
+		return ctx
+	}
+
+	return metadata.AppendToOutgoingContext(ctx, xtremetrace.Header, tp)
 }

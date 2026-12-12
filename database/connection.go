@@ -252,6 +252,12 @@ func mysqlConnection(conn DBConf) *gorm.DB {
 }
 
 func setNewLogger(driver string) logger.Interface {
+	// DB_LOG_STDOUT=true: log query dalam bentuk JSON ber-trace_id ke stdout (dibaca
+	// Loki di Kubernetes). Kosong = perilaku lama: file STORAGE_DIR/logs/<driver>.log.
+	if os.Getenv("DB_LOG_STDOUT") == "true" {
+		return NewJSONLogger(200 * time.Millisecond)
+	}
+
 	storageDir := os.Getenv("STORAGE_DIR") + "/logs"
 	xtremepkg.CheckAndCreateDirectory(storageDir)
 

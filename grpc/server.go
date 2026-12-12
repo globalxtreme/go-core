@@ -1,9 +1,13 @@
 package xtremegrpc
 
 import (
-	"google.golang.org/grpc"
+	"context"
 	"log"
 	"net"
+
+	xtremetrace "github.com/globalxtreme/go-core/v2/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 type GRPCServer struct {
@@ -20,7 +24,10 @@ func (srv *GRPCServer) NewServer(address string) *GRPCServer {
 	if err != nil {
 		log.Panicf("Failed to listen: %v", err)
 	}
-	s := grpc.NewServer()
+	// Interceptor ini hanya memindahkan header traceparent dari metadata ke context.
+	// Di service yang belum memakai trace ID, metadata-nya memang tidak ada dan
+	// context dikembalikan apa adanya.
+	s := grpc.NewServer(grpc.UnaryInterceptor(traceUnaryInterceptor))
 
 	srv.listener = lis
 	srv.Server = s
@@ -38,4 +45,14 @@ func (srv *GRPCServer) Register(interfaces ...GRPCServerRegister) *GRPCServer {
 
 func (srv *GRPCServer) Serve() error {
 	return srv.Server.Serve(srv.listener)
+}
+
+func traceUnaryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if values := md.Get(xtremetrace.Header); len(values) > 0 {
+			ctx = xtremetrace.WithTraceparent(ctx, values[0])
+		}
+	}
+
+	return handler(ctx, req)
 }
