@@ -181,7 +181,7 @@ func TestPushPanicsWithResponseError(t *testing.T) {
 		recovered := recover()
 
 		resErr, ok := recovered.(*xtremeres.ResponseError)
-		if !ok || resErr.Status.Code != http.StatusInternalServerError {
+		if !ok || resErr.HttpStatus != http.StatusInternalServerError {
 			t.Fatalf("recovered = %#v", recovered)
 		}
 	}()
